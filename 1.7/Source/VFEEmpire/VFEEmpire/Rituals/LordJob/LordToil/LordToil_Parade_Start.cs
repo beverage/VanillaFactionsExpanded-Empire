@@ -52,8 +52,9 @@ namespace VFEEmpire
             if (!ritual.paradeStarted)
             {
                 ritual.paradeStarted = true;
-                //Most senior first: JobGiver_ParadeFollow lines the nobles up behind the stellarch in this order
-                ritual.nobles = lord.ownedPawns.Where(x => x.royalty?.HasAnyTitleIn(Faction.OfEmpire) ?? false)
+                //Most senior first: JobGiver_ParadeFollow lines the nobles up behind the stellarch in this order. A titled
+                //guard keeps to their own post and never takes the "Arrived" tag the procession waits on, so guards are left out
+                ritual.nobles = lord.ownedPawns.Where(x => !ritual.guards.Contains(x) && (x.royalty?.HasAnyTitleIn(Faction.OfEmpire) ?? false))
                     .OrderByDescending(x => x.royalty.GetCurrentTitle(Faction.OfEmpire)?.seniority ?? 0)
                     .ToList();
             }
