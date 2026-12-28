@@ -16,9 +16,11 @@ namespace VFEEmpire
 
 			if(parade.AtDestination && parade.allAtStart)
             {
-				if(pawn.GetRoom() != parade.CurrentRoom)
+				//The whole outdoors is one room, so at a stop outdoors a follower whom a halt left on the way still has to walk up to it
+				var stop = parade.Destination;
+				if(!GatheringsUtility.InGatheringArea(pawn.Position, stop, pawn.Map))
                 {
-					if(CellFinder.TryFindRandomCellNear(parade.Destination, pawn.Map, 10, (IntVec3 c) => c.GetRoom(pawn.Map) == parade.CurrentRoom 
+					if(CellFinder.TryFindRandomCellNear(stop, pawn.Map, 10, (IntVec3 c) => GatheringsUtility.InGatheringArea(c, stop, pawn.Map)
 					&& pawn.CanReserveAndReach(c,PathEndMode.OnCell,Danger.Deadly),
 						out var roomSpot))
                     {
