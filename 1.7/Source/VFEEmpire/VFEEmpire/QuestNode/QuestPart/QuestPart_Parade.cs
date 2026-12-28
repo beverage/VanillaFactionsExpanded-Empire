@@ -40,7 +40,11 @@ namespace VFEEmpire
         {
             base.Cleanup();
             Find.SignalManager.SendSignal(new Signal(questTag + ".QuestEnded", quest.Named("SUBJECT")));
-            GuestShuttleUtility.EndLordForQuest(Map, lord);
+            //On the lord's own map, as Map follows the stellarch and is null once they are kidnapped or in a caravan
+            GuestShuttleUtility.EndLordForQuest(lord?.Map, lord);
+            //Once the parade succeeds, the shuttle is the player's to send and waits for the stellarch too. Lost to the colony but
+            //alive, they would keep it from ever being sent, with the nobles aboard
+            if (quest.State == QuestState.EndedFailed) GuestShuttleUtility.ForgetGuest(shuttle, stellarch);
 
             lord = null;
         }
@@ -48,7 +52,7 @@ namespace VFEEmpire
         public override void ExposeData()
         {
             // If the lord was removed, don't save. Will cause warnings on load.
-            if (Scribe.mode == LoadSaveMode.Saving && lord != null && !Map.lordManager.lords.Contains(lord))
+            if (Scribe.mode == LoadSaveMode.Saving && lord != null && !lord.Map.lordManager.lords.Contains(lord))
                 lord = null;
 
             base.ExposeData();

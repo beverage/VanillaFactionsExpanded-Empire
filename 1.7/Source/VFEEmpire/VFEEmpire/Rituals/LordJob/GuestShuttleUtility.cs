@@ -21,8 +21,11 @@ public static class GuestShuttleUtility
     public static bool GuestsStillHere(Lord lord, LordToil exitToil, Thing shuttle)
     {
         if (lord == null || exitToil == null || lord.CurLordToil != exitToil) return false;
+        //A shuttle still coming down or unloading sets down everyone aboard who isn't in a lord leaving on it, so its
+        //passengers count as here until it starts to wait
+        var landing = shuttle.TryGetComp<CompShuttle>()?.shipParent?.curJob is ShipJob_Arrive or ShipJob_Unload;
         //Counts a downed guest being carried, who isn't spawned
-        var aboard = shuttle.TryGetComp<CompTransporter>()?.innerContainer;
+        var aboard = landing ? null : shuttle.TryGetComp<CompTransporter>()?.innerContainer;
         return lord.ownedPawns.Any(x => !x.Dead && x.MapHeld == lord.Map && (aboard == null || !aboard.Contains(x)));
     }
 

@@ -279,6 +279,7 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
         transition_ParadeInterupted.AddTrigger(new Trigger_ParadeLostViolently());
         transition_ParadeInterupted.AddTrigger(new Trigger_Signal(questEndedSignal));
         transition_ParadeInterupted.AddTrigger(new Trigger_TickCondition(() => haltedTicks >= haltTicksAllowed, 60));
+        transition_ParadeInterupted.AddTrigger(new Trigger_NobleArrestAttempted());
         graph.transitions.Add(transition_ParadeInterupted);
 
 
@@ -297,6 +298,8 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
         var transition_Hurt = new Transition(moveToPlace, exitToil);
         transition_Hurt.AddPreAction(removeColonists);
         transition_Hurt.AddSource(wait_StartParade);
+        //Ahead of Trigger_PawnHarmed, which counts an arrest attempt as harm
+        transition_Hurt.AddTrigger(new Trigger_NobleArrestAttempted());
         transition_Hurt.AddTrigger(new Trigger_PawnHarmed());
         transition_Hurt.AddTrigger(new Trigger_PawnLostViolently());
         graph.transitions.Add(transition_Hurt);
@@ -627,7 +630,8 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
         if (condition == PawnLostCondition.InMentalState && p.Faction.IsPlayer && p != stellarch && paradeStarted && !paradeFinished
             && !lord.ownedPawns.Any(x => x.Faction.IsPlayer && x != stellarch && !assignedGuards.Contains(x) && (x.royalty?.HasAnyTitleIn(Faction.OfEmpire) ?? false)))
             StopParade("CeremonyFailed");
-        ReconsiderJob(p);
+        //One stepping off the map is still standing on the exit cell, and a new job there would take them off it a second time
+        if (condition != PawnLostCondition.ExitedMap) ReconsiderJob(p);
     }
 
     public bool GuestsStillHere => GuestShuttleUtility.GuestsStillHere(lord, exitToil, shuttle);
