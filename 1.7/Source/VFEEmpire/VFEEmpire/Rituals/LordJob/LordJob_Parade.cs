@@ -87,6 +87,11 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
             { VFEE_DefOf.VFEE_Ballroom, VFEE_DefOf.VFEE_Gallery, VFEE_DefOf.DiningRoom, VFEE_DefOf.RecRoom, RoomRoleDefOf.ThroneRoom };
         if (ModLister.IdeologyInstalled) roomRoles.Add(RoomRoleDefOf.WorshipRoom);
         var tmpStops = new List<IntVec3>();
+        //The parade waits at each stop until the stellarch gets there, so a room they can't walk to, such as a sealed ruin, is
+        //no stop
+        bool CanStopAt(IntVec3 cell) => stellarch.CanReach(cell, PathEndMode.OnCell, Danger.Deadly);
+        //Asking for a way there rebuilds any regions changed this tick, which would change the list of rooms while it is looped over
+        stellarch.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
         foreach (var room in stellarch.Map.regionGrid.AllRooms)
             if (roomRoles.Contains(room.Role) && room.GetStat(RoomStatDefOf.Impressiveness) >= 100f)
             {
@@ -94,7 +99,7 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
                 foreach (var thing in room.ContainedAndAdjacentThings)
                 {
                     var gather = thing.TryGetComp<CompGatherSpot>();
-                    if (gather != null && gather.Active)
+                    if (gather != null && gather.Active && CanStopAt(thing.InteractionCell))
                     {
                         tmpStops.Add(thing.InteractionCell);
                         found = true;
@@ -102,8 +107,9 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
                     }
                 }
 
-                if (!found) //Fall back in case all gather spots are not active or like a gallery that might not have a gather spot
-                    tmpStops.Add(room.Cells.RandomElement());
+                //Fall back in case all gather spots are not active or like a gallery that might not have a gather spot
+                if (!found && room.Cells.Where(CanStopAt).TryRandomElement(out var roomCell))
+                    tmpStops.Add(roomCell);
             }
 
         stops.AddRange(tmpStops.OrderByDescending(x => x.DistanceTo(Spot)));
