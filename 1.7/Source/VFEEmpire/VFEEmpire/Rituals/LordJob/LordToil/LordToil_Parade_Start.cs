@@ -63,17 +63,17 @@ namespace VFEEmpire
             {
                 if(pawn == ritual.stellarch)
                 {
-                    pawn.mindState.duty = new PawnDuty(InternalDefOf.VFEE_ParadeLead, ritual.Spot);
+                    pawn.mindState.duty = new PawnDuty(InternalDefOf.VFEE_ParadeLead, ritual.DutyFocus);
                 }
                 else if (ritual.guards.Contains(pawn))
                 {
-                    pawn.mindState.duty = new PawnDuty(InternalDefOf.VFEE_ParadeGuard, ritual.Spot);
+                    pawn.mindState.duty = new PawnDuty(InternalDefOf.VFEE_ParadeGuard, ritual.DutyFocus);
                 }
                 else
                 {
-                    pawn.mindState.duty = new PawnDuty(InternalDefOf.VFEE_ParadeNoble, ritual.Spot);
+                    pawn.mindState.duty = new PawnDuty(InternalDefOf.VFEE_ParadeNoble, ritual.DutyFocus);
                 }
-                pawn.jobs?.CheckForJobOverride();
+                LordJob_Parade.ReconsiderJob(pawn);
             }
         }
     }

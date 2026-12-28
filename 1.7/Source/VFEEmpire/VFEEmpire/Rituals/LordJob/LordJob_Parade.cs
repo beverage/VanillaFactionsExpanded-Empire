@@ -194,7 +194,7 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
 
     //Has a pawn reconsider its job at once. A drafted stellarch or guard keeps the player's orders instead, and a pawn
     //who is not spawned, being dead, off the map or inside something, is left alone
-    private static void ReconsiderJob(Pawn pawn)
+    public static void ReconsiderJob(Pawn pawn)
     {
         if (pawn.Spawned && !pawn.Drafted) pawn.jobs?.CheckForJobOverride();
     }
@@ -462,8 +462,8 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
             else draftedLastTick.Remove(pawn);
         }
 
-        var away = StellarchAway;
-        if (away && awayLastTick == false)
+        var away = StellarchAway || !StellarchRejoined();
+        if (StellarchAway && awayLastTick == false)
             Messages.Message("VFEE.Parade.StellarchAway".Translate(stellarch.Named("PAWN"), HaltTimeLeft().Named("TIME")), stellarch,
                 MessageTypeDefOf.CautionInput);
         awayLastTick = away;
@@ -483,6 +483,17 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
         halted = nowHalted;
         foreach (var pawn in lord.ownedPawns.ListFullCopy())
             ReconsiderJob(pawn);
+    }
+
+    //Leaving the map takes the stellarch out of the lord, so once they are back they join it again, in the place among the
+    //nobles they kept. A farskip to an ally on the same map takes them off it and back within a tick, so StellarchAway need
+    //not have seen them gone. Until another lord they came back in lets them go, they still count as away
+    private bool StellarchRejoined()
+    {
+        if (lord.ownedPawns.Contains(stellarch)) return true;
+        if (stellarch.GetLord() != null || stellarch.Downed || stellarch.InMentalState) return false;
+        lord.AddPawn(stellarch);
+        return true;
     }
 
     public void CheckForEffect(bool atDestination)
@@ -617,7 +628,7 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
 
     public override void Notify_PawnLost(Pawn p, PawnLostCondition condition)
     {
-        if (nobles.Contains(p) && ticksPassed < duration) nobles.Remove(p);
+        if (p != stellarch && nobles.Contains(p) && ticksPassed < duration) nobles.Remove(p);
         if (guards.Contains(p)) guards.Remove(p);
         //Once the parade is over the shuttle waits for the stellarch whatever takes her out of it: a need or a wound, the
         //shuttle's Load button, which gives everyone it loads a lord of their own, or going down. Struck off its list, she
