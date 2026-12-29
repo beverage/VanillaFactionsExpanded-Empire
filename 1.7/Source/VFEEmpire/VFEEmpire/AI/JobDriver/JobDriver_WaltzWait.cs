@@ -32,8 +32,8 @@ namespace VFEEmpire
 		protected override IEnumerable<Toil> MakeNewToils()
 		{
 
-			this.FailOnDowned(TargetIndex.A);
-			Toil toil = new Toil();
+			this.FailOnDanceOver(TargetIndex.A);
+			Toil toil = ToilMaker.MakeToil();
 			toil.tickAction = delegate ()
 			{
 				this.pawn.rotationTracker.FaceTarget(Partner);

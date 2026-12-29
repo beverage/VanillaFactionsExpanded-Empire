@@ -15,12 +15,27 @@ public class HonorsTracker : IExposable
     public IEnumerable<Honor> AllHonors => honors.Concat(pendingHonors);
     public IEnumerable<Honor> PendingHonors => pendingHonors;
 
+    //Called for each of the pawn's skills on every skill interval, so it loops instead of using LINQ
+    public bool AnyHonorRemovesLoss(SkillDef skill)
+    {
+        for (var i = 0; i < honors.Count; i++)
+            if (honors[i].def.removeLoss == skill)
+                return true;
+        return false;
+    }
+
     public void ExposeData()
     {
         Scribe_Collections.Look(ref honors, nameof(honors), LookMode.Deep);
         Scribe_Collections.Look(ref pendingHonors, nameof(pendingHonors), LookMode.Deep);
         honors ??= new();
         pendingHonors ??= new();
+
+        if (Scribe.mode == LoadSaveMode.PostLoadInit)
+        {
+            honors.RemoveAll(h => h == null);
+            pendingHonors.RemoveAll(h => h == null);
+        }
     }
 
     public void AddHonor(Honor honor)
@@ -70,8 +85,9 @@ public class HonorsTracker : IExposable
 
     public void RemoveAllHonors()
     {
-        var removed = honors.ListFullCopy();
+        var removed = AllHonors.ToList();
         honors.Clear();
+        pendingHonors.Clear();
         foreach (var honor in removed) honor.PostRemoved();
         UpdateTitles();
     }
@@ -92,7 +108,7 @@ public class HonorsTracker : IExposable
 
     public IEnumerable<Gizmo> GetGizmos()
     {
-        if (pendingHonors.Any())
+        if (pendingHonors.Any() && pawn.Spawned)
         {
             var empire = Faction.OfEmpire;
             var label = pendingHonors.Count == 1 ? "VFEE.Honor.Bestow".Translate() : "VFEE.Honor.BestowPlural".Translate();
@@ -132,7 +148,7 @@ public class HonorsTracker : IExposable
 
             if (DebugSettings.godMode)
                 yield return new Command_Action
-                    { defaultLabel = "DEV: Grant Honors Now", action = delegate { pawn.Honors().BestowAllHonors(); } };
+                    { defaultLabel = "DEV: Grant Honors Now", action = BestowAllHonors };
         }
     }
 }

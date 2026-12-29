@@ -58,7 +58,8 @@ namespace VFEEmpire
                     {
                         pawns.Clear();
                         pawnsLeftUnhealthy += downed;
-                        if (inSignalLeftMap != outSignalLast_LeftMapAllNotHealthy)
+                        //The parade has no use for this one and leaves it unset, and the game cannot send a signal without a tag
+                        if (outSignalLast_LeftMapAllNotHealthy != null && inSignalLeftMap != outSignalLast_LeftMapAllNotHealthy)
                             Find.SignalManager.SendSignal(new Signal(this.outSignalLast_LeftMapAllNotHealthy, GetArgs()));
                     }
                     else

@@ -10,8 +10,11 @@ using Verse.Sound;
 namespace VFEEmpire;
 
 [StaticConstructorOnStartup]
-public class LordJob_Parade : LordJob_Ritual
+public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
 {
+    //Exposed
+    private bool releasedByQuest;
+
     public static readonly int duration = 30000;
     private static readonly int raidSpawn = 7500;
     private static readonly int bombSpawn = 12500;
@@ -53,7 +56,20 @@ public class LordJob_Parade : LordJob_Ritual
     public Pawn visitorLead;
     private int ticksSinceConfetti;
 
-    //Not saved: the nobles' court stimulant has been checked since the game loaded (Notify_PawnAdded gives it after that)
+    //The stellarch and the guards stay in the parade when drafted, and the procession waits for them, for this long in all
+    //across the whole parade, however many are drafted at once. It waits on the same clock while the stellarch is away from
+    //it, off its map or inside something there, as a drafted order can leave the stellarch. The parade's clock stands still
+    //meanwhile, so a wait adds its length to the parade. A planted bomb's fuse burns on through it
+    public static readonly int haltTicksAllowed = 2 * GenDate.TicksPerHour;
+    public int haltedTicks;
+
+    //Who was drafted, whether the stellarch was away and whether the procession was halted on the last tick. Not saved: a
+    //load fills in who is drafted, and the first tick after it whether the stellarch is away, so it brings no message
+    private readonly HashSet<Pawn> draftedLastTick = new();
+    private bool? awayLastTick;
+    private bool halted;
+
+    //Not saved: the members' court stimulant has been checked since the game loaded (Notify_PawnAdded gives it after that)
     private bool keptAwake;
 
     public LordJob_Parade() { }
@@ -71,6 +87,11 @@ public class LordJob_Parade : LordJob_Ritual
             { VFEE_DefOf.VFEE_Ballroom, VFEE_DefOf.VFEE_Gallery, VFEE_DefOf.DiningRoom, VFEE_DefOf.RecRoom, RoomRoleDefOf.ThroneRoom };
         if (ModLister.IdeologyInstalled) roomRoles.Add(RoomRoleDefOf.WorshipRoom);
         var tmpStops = new List<IntVec3>();
+        //The parade waits at each stop until the stellarch gets there, so a room they can't walk to, such as a sealed ruin, is
+        //no stop
+        bool CanStopAt(IntVec3 cell) => stellarch.CanReach(cell, PathEndMode.OnCell, Danger.Deadly);
+        //Asking for a way there rebuilds any regions changed this tick, which would change the list of rooms while it is looped over
+        stellarch.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
         foreach (var room in stellarch.Map.regionGrid.AllRooms)
             if (roomRoles.Contains(room.Role) && room.GetStat(RoomStatDefOf.Impressiveness) >= 100f)
             {
@@ -78,7 +99,7 @@ public class LordJob_Parade : LordJob_Ritual
                 foreach (var thing in room.ContainedAndAdjacentThings)
                 {
                     var gather = thing.TryGetComp<CompGatherSpot>();
-                    if (gather != null && gather.Active)
+                    if (gather != null && gather.Active && CanStopAt(thing.InteractionCell))
                     {
                         tmpStops.Add(thing.InteractionCell);
                         found = true;
@@ -86,8 +107,9 @@ public class LordJob_Parade : LordJob_Ritual
                     }
                 }
 
-                if (!found) //Fall back in case all gather spots are not active or like a gallery that might not have a gather spot
-                    tmpStops.Add(room.Cells.RandomElement());
+                //Fall back in case all gather spots are not active or like a gallery that might not have a gather spot
+                if (!found && room.Cells.Where(CanStopAt).TryRandomElement(out var roomCell))
+                    tmpStops.Add(roomCell);
             }
 
         stops.AddRange(tmpStops.OrderByDescending(x => x.DistanceTo(Spot)));
@@ -98,10 +120,26 @@ public class LordJob_Parade : LordJob_Ritual
     public override bool AllowStartNewGatherings => !paradeStarted || paradeFinished;
 
     public IntVec3 Destination => stops[stage];
-    public bool AtDestination => CurrentRoom.Cells.Contains(stellarch.Position);
+    //Read from the room of the stellarch's cell rather than by walking the stop room's cells: at the shuttle that room is the
+    //whole outdoors
+    public bool AtDestination => CurrentRoom is { } room && stellarch.Position.GetRoom(Map) == room;
     public override IntVec3 Spot => target.Cell;
 
     public Room CurrentRoom => Destination.GetRoom(Map);
+
+    //The cell the members' duties centre on. When the parade gives them nowhere to walk, they eat, socialise, take joy
+    //and wander only in the gathering area around it. It is the spot by the shuttle until the stellarch reaches it,
+    //then the stop the procession is at or walking to, and the spot again after the last stop
+    public IntVec3 DutyFocus => stellAtStart && stage < stops.Count ? Destination : Spot;
+
+    //Whether the duties have been pointed at DutyFocus since the lord loaded. Not saved: a parade saved before they followed the
+    //procession left them on the shuttle until its first change of room
+    private bool dutiesPointed;
+
+    //The walk a member of the procession takes. A colonist on vanilla's Goto can stop on the way for an opportunistic job, such as
+    //hauling something they pass, so the player's pawns take the parade's own walk. Only they take such jobs, and any walk but
+    //Goto ends with a tick standing still, so everyone else keeps Goto
+    public static JobDef WalkFor(Pawn pawn) => pawn.Faction == Faction.OfPlayer ? InternalDefOf.VFEE_ParadeWalk : JobDefOf.Goto;
 
     public override string RitualLabel => "VFEE.Parade.Label".Translate();
 
@@ -120,13 +158,52 @@ public class LordJob_Parade : LordJob_Ritual
         Scribe_Values.Look(ref questEndedSignal, "questEndedSignal");
         Scribe_Values.Look(ref ticksThisRotation, "ticksThisRotation");
         Scribe_Values.Look(ref stage, "stage");
+        Scribe_Values.Look(ref releasedByQuest, "releasedByQuest");
 
         Scribe_Collections.Look(ref nobles, "nobles", LookMode.Reference);
         Scribe_Collections.Look(ref guards, "guards", LookMode.Reference);
         Scribe_Collections.Look(ref colonistParticipants, "colonistParticipants", LookMode.Reference);
         Scribe_Collections.Look(ref stops, "stops", LookMode.Value);
+        Scribe_Values.Look(ref haltedTicks, "haltedTicks");
         Scribe_Collections.Look(ref assignedGuards, "assignedGuards", LookMode.Reference);
-        if (Scribe.mode == LoadSaveMode.PostLoadInit) assignedGuards ??= guards?.ToList() ?? new();
+        if (Scribe.mode == LoadSaveMode.PostLoadInit)
+        {
+            //A save without the guards' list loads it as null, and the parade reads it unchecked every tick
+            guards ??= new();
+            assignedGuards ??= guards.ToList();
+            //The nobles take a while to leave after the stellarch's death, and a save made then loads the stellarch as null
+            draftedLastTick.UnionWith(guards.Prepend(stellarch).Where(pawn => pawn is { Drafted: true }));
+            halted = draftedLastTick.Count > 0;
+            //A parade saved with its titled guards among the nobles: a guard never takes "Arrived", and the procession would
+            //wait on them to the end
+            nobles?.RemoveAll(guards.Contains);
+        }
+    }
+
+    //Whether the procession waits, as CountHaltedTime found it on the last tick
+    public bool Halted => halted && paradeStarted && !paradeFinished;
+
+    //Off the parade's map, or inside something on it, a casket or a shuttle: despawning takes the drafter but leaves the pawn
+    //among the lord's pawns, and nothing else in the parade notices
+    private bool StellarchAway => stellarch.Map != Map;
+
+    //Vanilla's periods round anything over an hour to whole hours, so 1.6 hours left would read 2: over an hour this gives
+    //tenths, and under one vanilla's own tenths and seconds
+    private string HaltTimeLeft()
+    {
+        var ticksLeft = Mathf.Max(0, haltTicksAllowed - haltedTicks);
+        if (ticksLeft < GenDate.TicksPerHour) return ticksLeft.ToStringTicksToPeriod();
+        var hours = (ticksLeft / (float)GenDate.TicksPerHour).ToString("0.#");
+        return hours == "1" ? "Period1Hour".Translate() : "PeriodHours".Translate(hours);
+    }
+
+    private bool DraftableInParade(Pawn pawn) => paradeStarted && !paradeFinished && (pawn == stellarch || guards.Contains(pawn));
+
+    //Has a pawn reconsider its job at once. A drafted stellarch or guard keeps the player's orders instead, and a pawn
+    //who is not spawned, being dead, off the map or inside something, is left alone
+    public static void ReconsiderJob(Pawn pawn)
+    {
+        if (pawn.Spawned && !pawn.Drafted) pawn.jobs?.CheckForJobOverride();
     }
 
     //The spot is fixed when the nobles are sent, from the cell their shuttle is meant to land on, but the shuttle comes down
@@ -208,6 +285,8 @@ public class LordJob_Parade : LordJob_Ritual
         //transition_ParadeInterupted.AddTrigger(new Trigger_PawnHarmed()); taking out pawn harmed as instant fail as can be triggered super easily
         transition_ParadeInterupted.AddTrigger(new Trigger_ParadeLostViolently());
         transition_ParadeInterupted.AddTrigger(new Trigger_Signal(questEndedSignal));
+        transition_ParadeInterupted.AddTrigger(new Trigger_TickCondition(() => haltedTicks >= haltTicksAllowed, 60));
+        transition_ParadeInterupted.AddTrigger(new Trigger_NobleArrestAttempted());
         graph.transitions.Add(transition_ParadeInterupted);
 
 
@@ -226,6 +305,8 @@ public class LordJob_Parade : LordJob_Ritual
         var transition_Hurt = new Transition(moveToPlace, exitToil);
         transition_Hurt.AddPreAction(removeColonists);
         transition_Hurt.AddSource(wait_StartParade);
+        //Ahead of Trigger_PawnHarmed, which counts an arrest attempt as harm
+        transition_Hurt.AddTrigger(new Trigger_NobleArrestAttempted());
         transition_Hurt.AddTrigger(new Trigger_PawnHarmed());
         transition_Hurt.AddTrigger(new Trigger_PawnLostViolently());
         graph.transitions.Add(transition_Hurt);
@@ -280,21 +361,19 @@ public class LordJob_Parade : LordJob_Ritual
         outcome.Apply(ticksPassed / (float)duration, totalPresenceTmp, this);
         lord.ReceiveMemo("CeremonyFinished");
         QuestUtility.SendQuestTargetSignals(lord.questTags, signal, lord.Named("SUBJECT"));
-        foreach (var pawn in lord.ownedPawns.ListFullCopy())
-            pawn.jobs.CheckForJobOverride();
-        //A guard killed in the parade is still listed here, and a dead pawn has no job tracker
-        foreach (var pawn in colonistParticipants)
-            pawn.jobs?.CheckForJobOverride();
+        //colonistParticipants still lists a guard killed in the parade, whom ReconsiderJob skips
+        foreach (var pawn in lord.ownedPawns.Union(colonistParticipants).ToList())
+            ReconsiderJob(pawn);
     }
 
     public override void PostCleanup()
     {
         base.PostCleanup();
-        stellarch.Ideo.RemovePrecept(ritual); //clean up the added precept
+        ritual.ideo.RemovePrecept(ritual); //clean up the added precept
     }
 
-    //The nobles can be kept waiting a day for the parade to start, and it lasts half a day more, long enough for them to
-    //collapse from exhaustion on the ground before they board. Everyone the quest brings stays awake while in the parade
+    //The nobles can be kept waiting a day for the parade to start, and it lasts half a day more, long enough for them, or a
+    //colonist woken to join it, to collapse from exhaustion on the ground. Everyone in the parade stays awake while in it
     public override void Notify_PawnAdded(Pawn p)
     {
         base.Notify_PawnAdded(p);
@@ -303,68 +382,130 @@ public class LordJob_Parade : LordJob_Ritual
 
     public override void LordJobTick()
     {
-        //A parade loaded from a save made before the court stimulant: its nobles joined without it
-        if (!keptAwake)
-        {
-            foreach (var pawn in lord.ownedPawns.ListFullCopy()) Hediff_CourtStimulant.KeepAwake(pawn);
-            keptAwake = true;
-        }
+        Hediff_CourtStimulant.KeepAwake(lord, ref keptAwake);
 
         if (paradeStarted && !paradeFinished)
         {
+            if (!dutiesPointed)
+            {
+                dutiesPointed = true;
+                PointDuties();
+            }
             outcome.Tick(this);
+            CountHaltedTime();
             if (!allAtStart)
             {
-                if (shuttle.DestroyedOrNull() || shuttle.OccupiedRect().ExpandedBy(3).Contains(stellarch.Position))
+                //The stellarch has reached the shuttle and sets off for the first stop, so everyone falls in behind now rather than after
+                //whatever they were doing
+                if (!stellAtStart && (shuttle.DestroyedOrNull() || shuttle.OccupiedRect().ExpandedBy(3).Contains(stellarch.Position)))
                 {
                     stellAtStart = true;
-                    allAtStart = true;
-                    // Doesn't seem to trigger, currently using somewhat of a workaround.
-                    // Consider looking into fixing why "Arrived" is not set for all pawns.
-                    foreach (var pawn in nobles.Except(stellarch))
-                        if (!PawnTagSet(pawn, "Arrived"))
-                        {
-                            allAtStart = false;
-                            break;
-                        }
+                    RefreshDuties();
                 }
 
+                //Counted until the last noble has fallen in behind, not only while the stellarch stands at the shuttle, so one who
+                //catches up on the way still counts
+                if (stellAtStart)
+                    allAtStart = nobles.All(pawn => pawn == stellarch || PawnTagSet(pawn, "Arrived"));
+
                 if (allAtStart)
-                    foreach (var pawn in lord.ownedPawns.ListFullCopy())
-                        pawn.jobs.CheckForJobOverride();
+                    RefreshDuties();
             }
 
-            ticksPassed++;
-            ticksThisRotation++;
+            var atDestination = AtDestination;
             ticksSinceConfetti++;
             if (music == null) music = InternalDefOf.VFEE_Parade_Sustainer_01.TrySpawnSustainer(SoundInfo.InMap(stellarch, MaintenanceType.PerTick));
             music?.Maintain();
-            CheckForEffect();
-            foreach (var effecter in effecters.ToList())
+            CheckForEffect(atDestination);
+            //Backwards, so finished effecters can be removed without copying the list every tick
+            for (var i = effecters.Count - 1; i >= 0; i--)
+            {
+                var effecter = effecters[i];
                 if (effecter.duration > 0)
                 {
                     effecter.effect.EffectTick(effecter.TargetA, effecter.TargetB);
                     effecter.duration--;
                 }
                 else
-                    effecters.Remove(effecter);
-
-            if (duration / stops.Count - ticksThisRotation <= 0 && AtDestination)
-            {
-                RoomSwap();
-                ticksThisRotation = 0;
+                    effecters.RemoveAt(i);
             }
 
-            //Handling all events inside the lordjob rather then mixing back and forth between quest and here. Just easier to put it in one spot.
-            if (ticksPassed == raidSpawn) SpawnRaid();
-            if (ticksPassed == bombSpawn) SpawnBomb();
-            if (ticksPassed == murders) Murderers();
+            //The parade's twelve hours start as the stellarch walks into the first stop's room, after the walk from the shuttle
+            if (!halted && (ticksPassed > 0 || stellAtStart && atDestination))
+            {
+                ticksPassed++;
+                ticksThisRotation++;
+                if (duration / stops.Count - ticksThisRotation <= 0 && atDestination)
+                {
+                    RoomSwap();
+                    ticksThisRotation = 0;
+                }
+
+                //Handling all events inside the lordjob rather then mixing back and forth between quest and here. Just easier to put it in one spot.
+                if (ticksPassed == raidSpawn) SpawnRaid();
+                if (ticksPassed == bombSpawn) SpawnBomb();
+                if (ticksPassed == murders) Murderers();
+            }
         }
+
+        GuestShuttleUtility.TickReleasedLord(lord);
     }
 
-    public void CheckForEffect()
+    //Says who has just been drafted or that the stellarch has gone, counts each tick the procession waits once, however
+    //many it waits for, and warns as the allowance runs out. When the procession stops or sets off again, everyone
+    //reconsiders their job at once
+    private void CountHaltedTime()
     {
-        if (AtDestination)
+        var nowHalted = false;
+        foreach (var pawn in guards.Prepend(stellarch))
+        {
+            if (pawn.Drafted)
+            {
+                nowHalted = true;
+                if (draftedLastTick.Add(pawn))
+                    Messages.Message("VFEE.Parade.Drafted".Translate(pawn.Named("PAWN"), HaltTimeLeft().Named("TIME")), pawn,
+                        MessageTypeDefOf.CautionInput);
+            }
+            else draftedLastTick.Remove(pawn);
+        }
+
+        var away = StellarchAway || !StellarchRejoined();
+        if (StellarchAway && awayLastTick == false)
+            Messages.Message("VFEE.Parade.StellarchAway".Translate(stellarch.Named("PAWN"), HaltTimeLeft().Named("TIME")), stellarch,
+                MessageTypeDefOf.CautionInput);
+        awayLastTick = away;
+        nowHalted |= away;
+
+        if (nowHalted)
+        {
+            haltedTicks++;
+            if (haltedTicks == haltTicksAllowed - GenDate.TicksPerHour / 2)
+                Messages.Message("VFEE.Parade.DraftTimeRunningOut".Translate(HaltTimeLeft().Named("TIME")), stellarch,
+                    MessageTypeDefOf.NegativeEvent);
+            else if (haltedTicks == haltTicksAllowed)
+                Messages.Message("VFEE.Parade.DraftedTooLong".Translate(), stellarch, MessageTypeDefOf.NegativeEvent);
+        }
+
+        if (nowHalted == halted) return;
+        halted = nowHalted;
+        foreach (var pawn in lord.ownedPawns.ListFullCopy())
+            ReconsiderJob(pawn);
+    }
+
+    //Leaving the map takes the stellarch out of the lord, so once they are back they join it again, in the place among the
+    //nobles they kept. A farskip to an ally on the same map takes them off it and back within a tick, so StellarchAway need
+    //not have seen them gone. Until another lord they came back in lets them go, they still count as away
+    private bool StellarchRejoined()
+    {
+        if (lord.ownedPawns.Contains(stellarch)) return true;
+        if (stellarch.GetLord() != null || stellarch.Downed || stellarch.InMentalState) return false;
+        lord.AddPawn(stellarch);
+        return true;
+    }
+
+    public void CheckForEffect(bool atDestination)
+    {
+        if (atDestination)
         {
             if (ticksSinceConfetti > 240 || Rand.Chance(0.025f))
             {
@@ -382,9 +523,12 @@ public class LordJob_Parade : LordJob_Ritual
         }
     }
 
+    //Over a noble walking with the stellarch. A noble lost once the parade has run its duration stays listed, and the parade
+    //runs past it when the stellarch is still on the way to a stop, or out of its room, as its share runs out
     public void CreateConfetti()
     {
-        var pawn = nobles.Except(stellarch).RandomElement();
+        var pawn = nobles.Where(noble => noble != stellarch && noble.Spawned && noble.Map == Map).RandomElementWithFallback();
+        if (pawn == null) return;
         var cell = pawn.Position.RandomAdjacentCell8Way();
         var effect = InternalDefOf.VFEE_ParadeConfetti.Spawn();
         var effecter = new ParadeEffecter();
@@ -457,7 +601,7 @@ public class LordJob_Parade : LordJob_Ritual
             }
 
         foreach (var pawn in guards.ListFullCopy())
-            pawn.jobs.CheckForJobOverride();
+            ReconsiderJob(pawn);
     }
 
     public void RoomSwap()
@@ -469,26 +613,47 @@ public class LordJob_Parade : LordJob_Ritual
             return;
         }
 
-        foreach (var p in lord.ownedPawns.ListFullCopy())
-        {
-            p.mindState.duty.focus = Destination;
-            p.jobs.CheckForJobOverride();
-        }
+        RefreshDuties();
+    }
+
+    //Every member's duty looks at DutyFocus
+    private void PointDuties()
+    {
+        foreach (var pawn in lord.ownedPawns)
+            if (pawn.mindState.duty != null)
+                pawn.mindState.duty.focus = DutyFocus;
+    }
+
+    //Every member's duty looks at DutyFocus, and everyone reconsiders their job at once
+    private void RefreshDuties()
+    {
+        PointDuties();
+        foreach (var pawn in lord.ownedPawns.ListFullCopy())
+            ReconsiderJob(pawn);
     }
 
 
     public override void Notify_PawnLost(Pawn p, PawnLostCondition condition)
     {
-        if (nobles.Contains(p) && ticksPassed < duration) nobles.Remove(p);
+        if (p != stellarch && nobles.Contains(p) && ticksPassed < duration) nobles.Remove(p);
         if (guards.Contains(p)) guards.Remove(p);
-        var compShuttle = shuttle.TryGetComp<CompShuttle>();
         //Once the parade is over the shuttle waits for the stellarch whatever takes her out of it: a need or a wound, the
         //shuttle's Load button, which gives everyone it loads a lord of their own, or going down. Struck off its list, she
         //could be left on the map as the shuttle was sent and the credits rolled. Her death, arrest, kidnapping or
         //banishment fails the quest instead
-        if (compShuttle.requiredPawns.Contains(p) && p != stellarch) compShuttle.requiredPawns.Remove(p);
-        p.jobs?.CheckForJobOverride();
+        GuestShuttleUtility.ForgetGuest(shuttle, p, keepRequired: p == stellarch);
+        //A colonist's mental break takes them out of the parade. Like starting it, it needs the stellarch (her own break
+        //fails it through transition_ParadeInterupted) and at least one titled colonist following her, so it fails once the
+        //last of those has broken too
+        if (condition == PawnLostCondition.InMentalState && p.Faction.IsPlayer && p != stellarch && paradeStarted && !paradeFinished
+            && !lord.ownedPawns.Any(x => x.Faction.IsPlayer && x != stellarch && !assignedGuards.Contains(x) && (x.royalty?.HasAnyTitleIn(Faction.OfEmpire) ?? false)))
+            StopParade("CeremonyFailed");
+        //One stepping off the map is still standing on the exit cell, and a new job there would take them off it a second time
+        if (condition != PawnLostCondition.ExitedMap) ReconsiderJob(p);
     }
+
+    public bool GuestsStillHere => GuestShuttleUtility.GuestsStillHere(lord, exitToil, shuttle);
+    public bool ReleasedByQuest { get => releasedByQuest; set => releasedByQuest = value; }
 
     public override void Notify_InMentalState(Pawn pawn, MentalStateDef stateDef)
     {
@@ -503,11 +668,34 @@ public class LordJob_Parade : LordJob_Ritual
 
     //Vanilla lets a ritual member leave of their own accord when a need or a wound pulls them away. The parade
     //has nobody to lead it without the stellarch, so she cannot leave it that way while it lasts. Once it is over
-    //she can, to be tended before she boards.
-    public override bool ShouldRemovePawn(Pawn p, PawnLostCondition reason) =>
-        p != stellarch || reason != PawnLostCondition.LeftVoluntarily || paradeFinished;
+    //the stellarch can, to be tended before boarding. Drafting the stellarch or a guard keeps them in it too, on the allowance
+    //CountHaltedTime keeps.
+    public override bool ShouldRemovePawn(Pawn p, PawnLostCondition reason)
+    {
+        if (p == stellarch && reason == PawnLostCondition.LeftVoluntarily && !paradeFinished) return false;
+        return reason != PawnLostCondition.Drafted || !DraftableInParade(p);
+    }
 
-    public override string GetReport(Pawn pawn) => "LordReportAttending".Translate("VFEE.Parade.Label".Translate());
+    //LordJob_Ritual refuses drafting to every member, and Pawn.GetGizmos disables the draft button and every other drafter
+    //button with it, so the stellarch and the guards need this to be drafted at all. Everyone else keeps the refusal
+    public override AcceptanceReport AllowsDrafting(Pawn pawn) => DraftableInParade(pawn) ? AcceptanceReport.WasAccepted : base.AllowsDrafting(pawn);
+
+    //And a drafted one takes orders, which the ritual's refusal of the float menu would stop too. Undrafted, nobody in the
+    //parade can be ordered out of it
+    public override AcceptanceReport AllowsFloatMenu(Pawn pawn) =>
+        DraftableInParade(pawn) && pawn.Drafted ? AcceptanceReport.WasAccepted : base.AllowsFloatMenu(pawn);
+
+    //And uses abilities, psycasts among them, which the ritual refuses every member as well
+    public override AcceptanceReport AbilityAllowed(Ability ability) =>
+        DraftableInParade(ability.pawn) && ability.pawn.Drafted ? AcceptanceReport.WasAccepted : base.AbilityAllowed(ability);
+
+    public override string GetReport(Pawn pawn)
+    {
+        var report = "LordReportAttending".Translate("VFEE.Parade.Label".Translate()).Resolve();
+        if (DraftableInParade(pawn))
+            report += " (" + "VFEE.Parade.DraftTimeLeft".Translate(HaltTimeLeft()).Resolve() + ")";
+        return report;
+    }
 
     protected override bool ShouldCallOffBecausePawnNoLongerOwned(Pawn p) => base.ShouldCallOffBecausePawnNoLongerOwned(p) && !guards.Contains(p);
 
@@ -540,7 +728,10 @@ public class LordJob_Parade : LordJob_Ritual
                     Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation("VFEE.Parade.Cancel.Confirm".Translate(),
                         () => { StopParade("CeremonyFailed"); }));
                 },
-                hotKey = KeyBindingDefOf.Misc6
+                //The key is Fire at will's on a drafted pawn, so no member's button takes it while the stellarch or any guard is
+                //drafted. Keyed on some members only, the button would split in two across a selection of drafted and undrafted
+                //members, and the key would go to whichever came first
+                hotKey = stellarch.Drafted || guards.Any(guard => guard.Drafted) ? null : KeyBindingDefOf.Misc6
             };
         }
     }

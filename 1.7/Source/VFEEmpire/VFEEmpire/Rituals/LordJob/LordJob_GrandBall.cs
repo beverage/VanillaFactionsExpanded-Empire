@@ -13,9 +13,10 @@ namespace VFEEmpire
 
 
     [StaticConstructorOnStartup]
-	public class LordJob_GrandBall : LordJob_Ritual
+	public class LordJob_GrandBall : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
 	{
 		//Exposed
+		private bool releasedByQuest;
 		public Pawn leadNoble;
 		public LocalTargetInfo target;
 		public Thing shuttle;
@@ -40,10 +41,16 @@ namespace VFEEmpire
 		public Dictionary<Pawn, Pawn> leadPartner = new();
 		private List<Pawn> tmpLeadPawn = new();
 		private List<Pawn> tmpPartPawn = new();
+		//JobGiver_Waltz only gives dance steps to pawns listed here, so if it's lost on load the dancers just stand
+		//at their marks (or drift off to spectate) until the next round picks new start positions
+		public Dictionary<Pawn, IntVec3> startPoses = new();
+		private List<Pawn> tmpStartPosePawns = new();
+		private List<IntVec3> tmpStartPoseCells = new();
 
 		//Not Exposed
 		private Dictionary<Pawn, List<Pawn>> dancedWith = new(); //not exposed, kind of a hassle and not worth it for effort
-		public Dictionary<Pawn, IntVec3> startPoses = new(); //Not exposed will regenerate if loaded at brief period where its needed
+		//Not saved: set on loading a save from before startPoses was saved, restarts the round on the next tick
+		private bool restartRound;
 		public const int duration = 9000;
 		public LordToil exitToil;
 		public LordToil_GrandBall_Dance ballToil;
@@ -56,7 +63,7 @@ namespace VFEEmpire
 
 		public override int TicksLeft => Mathf.Max(duration - ticksPassed, 0);
 
-		//Not saved: the nobles' court stimulant has been checked since the game loaded (Notify_PawnAdded gives it after that)
+		//Not saved: the members' court stimulant has been checked since the game loaded (Notify_PawnAdded gives it after that)
 		private bool keptAwake;
 
 		public LordJob_GrandBall()
@@ -76,6 +83,7 @@ namespace VFEEmpire
 			Scribe_Values.Look(ref ticksThisRotation, "ticksThisRotation");
 			Scribe_Values.Look(ref questEndedSignal, "questEndedSignal");
 			Scribe_Values.Look(ref flip, "flip");
+			Scribe_Values.Look(ref releasedByQuest, "releasedByQuest");
 			Scribe_Values.Look(ref daMinX, "daMinX");
 			Scribe_Values.Look(ref daMaxX, "daMaxX");
 			Scribe_Values.Look(ref daMinZ, "daMinZ");
@@ -86,9 +94,19 @@ namespace VFEEmpire
 			Scribe_Collections.Look(ref dancers, "dancers", LookMode.Reference);
 			Scribe_Collections.Look(ref colonistParticipants, "colonistParticipants", LookMode.Reference);
 			Scribe_Collections.Look(ref leadPartner, "leadPartner", LookMode.Reference,LookMode.Reference,ref tmpLeadPawn,ref tmpPartPawn);
+			Scribe_Collections.Look(ref startPoses, "startPoses", LookMode.Reference, LookMode.Value, ref tmpStartPosePawns, ref tmpStartPoseCells);
 			if(Scribe.mode == LoadSaveMode.PostLoadInit)
-            {				
-				danceArea = CellRect.FromLimits(daMinX, daMinZ,daMaxX,daMaxZ);				
+            {
+				danceArea = CellRect.FromLimits(daMinX, daMinZ,daMaxX,daMaxZ);
+				leadPartner ??= new();
+				if (startPoses == null)
+				{
+					//Saved before startPoses was saved. The dancers' current marks can't be recovered, so start the round over
+					startPoses = new();
+					restartRound = danceStarted && !danceFinished;
+				}
+				//A pawn that was discarded since comes back as a null key
+				startPoses.RemoveAll(x => x.Key == null);
 			}
 		}
         public LordJob_GrandBall(Pawn leadNoble, LocalTargetInfo targetinfo, Thing shuttle, string questEnded, Room ballRoom, List<IntVec3> danceFloor,CellRect rect)
@@ -222,7 +240,8 @@ namespace VFEEmpire
 			}, 60));
 			transition_BallInterupted.AddTrigger(new Trigger_PawnHarmed());
 			transition_BallInterupted.AddTrigger(new Trigger_PawnLostViolently());
-            transition_BallInterupted.AddTrigger(new Trigger_PawnLost(PawnLostCondition.InMentalState));
+			//No Trigger_PawnLost(InMentalState): nobles in a mental state stay in the lord, so it only ever fired for a
+			//colonist, and any colonist's break ended the ball, an untitled musician's too. Notify_PawnLost handles it
             transition_BallInterupted.AddTrigger(new Trigger_Signal(questEndedSignal));
             graph.transitions.Add(transition_BallInterupted);
 
@@ -304,8 +323,8 @@ namespace VFEEmpire
 			return IntVec3.Invalid;
         }
 
-		//The nobles can be kept waiting a day for the ball to start, long enough for them to collapse from exhaustion on the
-		//ground. Everyone the quest brings stays awake while at the ball
+		//The nobles can be kept waiting a day for the ball to start, long enough for them, or a colonist woken to join it, to
+		//collapse from exhaustion on the ground. Everyone at the ball stays awake while there
 		public override void Notify_PawnAdded(Pawn p)
 		{
 			base.Notify_PawnAdded(p);
@@ -314,22 +333,43 @@ namespace VFEEmpire
 
         public override void LordJobTick()
         {
-			//A ball loaded from a save made before the court stimulant: its nobles joined without it
-			if (!keptAwake)
+			Hediff_CourtStimulant.KeepAwake(lord, ref keptAwake);
+
+			if (restartRound)
 			{
-				foreach (var pawn in lord.ownedPawns.ListFullCopy()) Hediff_CourtStimulant.KeepAwake(pawn);
-				keptAwake = true;
+				restartRound = false;
+				if (danceStarted && !danceFinished)
+				{
+					stage = 0;
+					ticksThisRotation = 0;
+					startPoses.Clear();
+					highlightedPositions.Clear();
+					RemoveTags("AtStart");
+					RemoveTags("Arrived");
+					InterruptDancers();
+				}
 			}
 
 			if (danceStarted && !danceFinished)
             {
+				//music is not saved, so after a load nothing plays until something starts it again. Waiting for StageSwap
+				//could leave the ball silent for a long time (it needs every dancer at their mark), so start it here.
+				//This also brings it back if anything else ended it.
+				if (music == null || music.Ended)
+					music = tracks.RandomElement().TrySpawnSustainer(SoundInfo.InMap(target.ToTargetInfo(Map), MaintenanceType.PerTick));
 				music?.Maintain();
 				outcome.Tick(this, 1f);
+				if (lord.ticksInToil % 60 == 0)
+				{
+					CheckDancersAble();
+					if (danceFinished) return;
+				}
 				if(AllAtStart)
 					ticksThisRotation++;
-				if (ticksThisRotation > 300 || AllArrived)
+				//With nobody paired up AllArrived is always true, which would swap stages (and maybe the track) every tick
+				if (ticksThisRotation > 300 || (dancers.Count > 0 && AllArrived))
 				{
-					StageSwap();					
+					StageSwap();
 				}
 				ticksPassed++;
 			}
@@ -341,20 +381,37 @@ namespace VFEEmpire
                 if (music is { Ended: false })
                     music.End();
             }
+            else GuestShuttleUtility.TickReleasedLord(lord);
         }
+
+		//A noble in a mental state (an Alzheimer's confused wander, for example) or downed ignores their duty, so they'd
+		//never reach their mark. Each round waits for every dancer to be at theirs, so their partner and everyone else
+		//would stand at their marks until they recovered, which can take longer than the whole ball.
+		//The ball's nobles are never removed from the lord for this (ShouldRemovePawn), so it's handled here
+		public static bool CanDance(Pawn pawn) => pawn is { Spawned: true, Dead: false, Downed: false, InMentalState: false };
+
+		private void CheckDancersAble()
+		{
+			//Someone dancing can't anymore, or enough nobles are sitting out (recovered, or left without a partner) to
+			//make a new pair: start the round over with new partners
+			if (dancers.Any(x => !CanDance(x)) || nobles.Count(x => CanDance(x) && !dancers.Contains(x)) >= 2)
+			{
+				ToTopOfDance();
+				if (danceFinished) return;
+				InterruptDancers();
+			}
+		}
 
         public void SetPartners()
 		{
-			var pawns = nobles.InRandomOrder().ToList();
+			var pawns = nobles.Where(CanDance).InRandomOrder().ToList();
 			leadPartner.Clear();
 			tmpHasPartner.Clear();
-			foreach (var pawn in nobles.InRandomOrder())
+			foreach (var pawn in pawns.ToList())
 			{
-				List<Pawn> pastPartners = null;
                 if (tmpHasPartner.Contains(pawn)) { continue; }
-				if (dancedWith.ContainsKey(pawn))
+				if (dancedWith.TryGetValue(pawn, out var pastPartners))
 				{
-					pastPartners = dancedWith[pawn];
 					if (pastPartners.Count >= pawns.Except(pawn).Count())
                     {
 						pastPartners.Clear();
@@ -395,25 +452,35 @@ namespace VFEEmpire
 				nobles.Remove(p);
                 
             }
-            if (dancers.Contains(p))
-            {
-                dancers.Remove(p);
-                ToTopOfDance();
-                InterruptDancers();
-            }
             if (colonistParticipants.Contains(p))
             {
                 colonistParticipants.Remove(p);
             }
-            //Same two lines LordJob_Parade.Notify_PawnLost ends with. Without them a
-            //noble who leaves on foot stays in requiredPawns, AllRequiredThingsLoaded
-            //never comes true, and since the ball's ShipJob_WaitForever has
-            //leaveImmediatelyWhenSatisfied set, that both blocks SendAway and hides the
-            //Send shuttle gizmo, so the shuttle is stranded with no way to send it.
-            var compShuttle = shuttle.TryGetComp<CompShuttle>();
-            if (compShuttle.requiredPawns.Contains(p)) compShuttle.requiredPawns.Remove(p);
-            p.jobs.StopAll();
+            //Both of these fail the ball, and are checked before the round restart below, which would end a ball past its
+            //duration as a success:
+            // - A guest killed at the ball. Trigger_PawnLostViolently would also end it, but only after this. It also misses
+            //   deaths it doesn't count as violent, such as a roof collapse.
+            // - A colonist's mental break, which takes them out of the ball, when no titled colonist is left to host it.
+            //   With one left the ball goes on, so an untitled musician's break no longer ends it
+            var hostsLost = condition == PawnLostCondition.InMentalState && p.Faction.IsPlayer
+                            && !lord.ownedPawns.Any(x => x.Faction.IsPlayer && (x.royalty?.HasAnyTitleIn(Faction.OfEmpire) ?? false));
+            if (danceStarted && !danceFinished && (hostsLost || (condition == PawnLostCondition.Killed && !p.Faction.IsPlayer)))
+            {
+                dancers.Remove(p);
+                StopDance("CeremonyFailed");
+            }
+            else if (dancers.Contains(p))
+            {
+                dancers.Remove(p);
+                ToTopOfDance();
+                if (!danceFinished) InterruptDancers();
+            }
+            GuestShuttleUtility.ForgetGuest(shuttle, p);
+            p.jobs?.StopAll();
         }
+
+        public bool GuestsStillHere => GuestShuttleUtility.GuestsStillHere(lord, exitToil, shuttle);
+        public bool ReleasedByQuest { get => releasedByQuest; set => releasedByQuest = value; }
 		protected override bool IsInvited(Pawn p)
 		{
 			if (!base.IsInvited(p)) return false;
@@ -426,9 +493,18 @@ namespace VFEEmpire
         {
             return true;
         }
+        public override void Cleanup()
+        {
+            base.Cleanup();
+            if (music is { Ended: false })
+                music.End();
+            music = null;
+        }
+        //Downed and mentally broken nobles stay in the lord so they're taken home with the rest. A dead one has to leave
+        //it: kept, the lord never heard of the death, so nothing at the ball reacted to it until the quest failed
         public override bool ShouldRemovePawn(Pawn p, PawnLostCondition reason)
         {
-            return p.Faction.IsPlayer || reason == PawnLostCondition.ExitedMap;
+            return p.Faction.IsPlayer || reason == PawnLostCondition.ExitedMap || reason == PawnLostCondition.Killed;
         }
 		public void StartDance()
 		{
@@ -457,6 +533,16 @@ namespace VFEEmpire
 			if (music is { Ended: false })
 				music.End();
 
+			//The "CeremonyFinished" memo below takes the colonists out of the lord before the CheckForJobOverride at
+			//the end of this method, so a colonist musician never got re-checked and played until the job ran out.
+			//End it here while they're still listed. danceFinished is already set, so JobGiver_PlayInstrument won't
+			//give it back.
+			foreach (var pawn in lord.ownedPawns.Concat(colonistParticipants).Distinct().ToList())
+			{
+				if (pawn.CurJobDef == JobDefOf.Play_MusicalInstrument)
+					pawn.jobs?.EndCurrentJob(JobCondition.InterruptForced);
+			}
+
 			foreach (KeyValuePair<Pawn, int> keyValuePair in ballToil.Data.presentForTicks)
 			{
 				if (keyValuePair.Key != null && !keyValuePair.Key.Dead)
@@ -474,7 +560,7 @@ namespace VFEEmpire
 				}
 			}
 			totalPresenceTmp.RemoveAll((tp) => tp.Value < 2500);
-			outcome.Apply((float)ticksPassed / duration, totalPresenceTmp, this);
+			outcome.Apply((float)ticksPassed / duration, totalPresenceTmp, this, signal == "CeremonyFailed");
 			outcome.ResetCompDatas();
 			lord.ReceiveMemo("CeremonyFinished");
 			QuestUtility.SendQuestTargetSignals(lord.questTags, signal, lord.Named("SUBJECT"));
@@ -513,23 +599,24 @@ namespace VFEEmpire
 			if (stage >= danceStages.Count)
 			{
 				ToTopOfDance();
+				//ToTopOfDance ends the ball once its duration has passed, and StopDance
+				//already ended the music. Carrying on would start a new track after the
+				//ball is over. That always happens after a load, since music isn't saved
+				//and is null here.
+				if (danceFinished) return;
 			}
 			InterruptDancers();
-            if (music == null)
+            //LordJobTick starts the music before calling this, but TrySpawnSustainer can still return null, and the
+            //track change below reads music.def
+            if (music != null && Rand.Bool)
             {
-				//music is not scribed while danceStarted is, so a save and load
-				//during the dance arrives here with nothing playing. The branch
-				//below reads music.def, which would throw on that null, and
-				//StartDance will not run again to reassign it.
-				music = tracks.RandomElement().TrySpawnSustainer(SoundInfo.InMap(target.ToTargetInfo(Map)));
-				music?.Maintain();
-            }
-            else if (Rand.Bool)
-            {
+				//PerTick like StartDance's track, so a track nothing maintains any more
+				//(for example the lord being removed some other way) fades out instead
+				//of playing forever.
 				var newTrack = tracks.Except(music.def).RandomElement();
 				music.End();
-				music = newTrack.TrySpawnSustainer(SoundInfo.InMap(target.ToTargetInfo(Map)));
-				music.Maintain();
+				music = newTrack.TrySpawnSustainer(SoundInfo.InMap(target.ToTargetInfo(Map), MaintenanceType.PerTick));
+				music?.Maintain();
             }
 		}
         public override string GetReport(Pawn pawn)
@@ -642,7 +729,8 @@ namespace VFEEmpire
                     {
 						Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation("VFEE.GrandBall.Cancel.Confirm".Translate(), () =>
 						{
-							StopDance("CeremonyFailed");
+							//Past its duration the ball is only finishing its last round, and would end as a success when it does
+							StopDance(ticksPassed >= duration ? "CeremonySuccess" : "CeremonyFailed");
 						}));
                     },
 					hotKey = KeyBindingDefOf.Misc6

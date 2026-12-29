@@ -32,7 +32,7 @@ namespace VFEEmpire
 		protected override IEnumerable<Toil> MakeNewToils()
 		{
 
-			this.FailOnDowned(TargetIndex.A);
+			this.FailOnDanceOver(TargetIndex.A);
 			Toil toilGoto = Toils_Goto.GotoCell(TargetIndex.B, PathEndMode.OnCell);
 			toilGoto.tickAction = delegate ()
 			{
@@ -49,7 +49,7 @@ namespace VFEEmpire
 					dance.AddTagForPawn(pawn, "Arrived");
 				}
 			});
-			Toil toil = new Toil();
+			Toil toil = ToilMaker.MakeToil();
 			toil.tickAction = delegate ()
 			{
 				this.pawn.rotationTracker.FaceTarget(Partner);

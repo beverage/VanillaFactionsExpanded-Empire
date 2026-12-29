@@ -46,6 +46,7 @@ public class RoyalTitlePermitWorker_Stone : RoyalTitlePermitWorker_CallIgnoreTem
         info.innerContainer.TryAddRangeOrTransfer(things);
         info.spawnWipeMode = WipeMode.Vanish;
         DropPodUtility.MakeDropPodAt(cell, map, info);
+        Messages.Message("MessagePermitTransportDrop".Translate(faction.Named("FACTION")), new LookTargets(cell, map), MessageTypeDefOf.NeutralEvent);
     }
 }
 
@@ -125,7 +126,9 @@ public class RoyalTitlePermitWorker_CallRegiment : RoyalTitlePermitWorker_Call
         public override void TickInterval(int delta)
         {
             base.TickInterval(delta);
-            if (transportShip.shipThing.IsHashIntervalTick(60)) Drop();
+            //As vanilla's ShipJob_Unload does
+            if (!transportShip.ShipExistsAndIsSpawned) return;
+            if (transportShip.shipThing.IsHashIntervalTick(60, delta)) Drop();
         }
 
         private void Drop()

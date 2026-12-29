@@ -1,5 +1,6 @@
 ﻿using HarmonyLib;
 using System;
+using System.Reflection;
 using UnityEngine;
 using Verse;
 
@@ -13,7 +14,7 @@ public class VFEEmpireMod : Mod
     public VFEEmpireMod(ModContentPack modContentPack) : base(modContentPack)
     {
         Harm = new Harmony("VFEEmpire.Mod");
-        Harm.PatchAll();
+        Harm.PatchAll(Assembly.GetExecutingAssembly());
         Settings = GetSettings<EmpireSettings>();
     }
 
@@ -26,7 +27,7 @@ public class VFEEmpireMod : Mod
         listing.Begin(inRect);
         Settings.deserterChanceMult = listing.SliderLabeled("VFEE.DeserterChance".Translate() + ": " + Settings.deserterChanceMult.ToStringPercent(),
             Settings.deserterChanceMult, 0.01f, 5f);
-        float nobles = listing.SliderLabeled("VFEE.NoblesPerTitle".Translate(((int)(Settings.noblesPerTitle * 16)).ToString() + "~" + ((int)(Settings.noblesPerTitle * 16) + 1).ToString()),
+        float nobles = listing.SliderLabeled("VFEE.NoblesPerTitle".Translate(((int)(Settings.noblesPerTitle * 16)) + "~" + ((int)(Settings.noblesPerTitle * 16) + 1)),
             Settings.noblesPerTitle, 0.0f, 1f, tooltip: "VFEE.NoblesPerTitleDesc".Translate());
         Settings.noblesPerTitle = (float)Math.Round(nobles, 1);
         listing.End();

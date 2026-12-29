@@ -31,8 +31,8 @@ namespace VFEEmpire
 		protected override IEnumerable<Toil> MakeNewToils()
 		{
 
-			this.FailOnDowned(TargetIndex.A);
-			Toil toil = new Toil();
+			this.FailOnDanceOver(TargetIndex.A);
+			Toil toil = ToilMaker.MakeToil();
 			toil.initAction = () =>
 			{
 				pawn.jobs.posture = PawnPosture.LayingOnGroundFaceUp;

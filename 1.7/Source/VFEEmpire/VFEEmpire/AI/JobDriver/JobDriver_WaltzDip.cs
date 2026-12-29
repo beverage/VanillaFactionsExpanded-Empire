@@ -39,14 +39,14 @@ public class JobDriver_WaltzDip : JobDriver
 
     protected override IEnumerable<Toil> MakeNewToils()
     {
-        this.FailOnDowned(TargetIndex.A);
+        this.FailOnDanceOver(TargetIndex.A);
         var toilGoto = Toils_Goto.GotoCell(TargetIndex.C, PathEndMode.OnCell);
         yield return toilGoto;
         var startCarry = Toils_Haul.StartCarryThing(TargetIndex.A);
         startCarry.tickAction = () => { pawn.Rotation = Rot4.East; };
         startCarry.handlingFacing = true;
         yield return startCarry;
-        var toil = new Toil();
+        var toil = ToilMaker.MakeToil();
         toil.tickAction = delegate
         {
             pawn.Rotation = Rot4.East;

@@ -10,8 +10,11 @@ using Verse.Sound;
 namespace VFEEmpire;
 
 [StaticConstructorOnStartup]
-public class LordJob_ArtExhibit : LordJob_Ritual
+public class LordJob_ArtExhibit : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
 {
+    //Exposed
+    private bool releasedByQuest;
+
     //Not Exposed
     public const int duration = 25000;
     public const string MemoCeremonyStarted = "CeremonyStarted";
@@ -55,7 +58,7 @@ public class LordJob_ArtExhibit : LordJob_Ritual
     private readonly Dictionary<Thing, Pawn> cachePresenters = new();
     private readonly Dictionary<Pawn, int> totalPresenceTmp = new();
 
-    //Not saved: the nobles' court stimulant has been checked since the game loaded (Notify_PawnAdded gives it after that)
+    //Not saved: the members' court stimulant has been checked since the game loaded (Notify_PawnAdded gives it after that)
     private bool keptAwake;
 
     public LordJob_ArtExhibit() { }
@@ -114,6 +117,7 @@ public class LordJob_ArtExhibit : LordJob_Ritual
         Scribe_Values.Look(ref questEndedSignal, "questEndedSignal");
         Scribe_Values.Look(ref ticksThisRotation, "ticksThisRotation");
         Scribe_Values.Look(ref stage, "stage");
+        Scribe_Values.Look(ref releasedByQuest, "releasedByQuest");
 
         Scribe_Collections.Look(ref nobles, "nobles", LookMode.Reference);
         Scribe_Collections.Look(ref artPieces, "artPieces", LookMode.Reference);
@@ -300,7 +304,7 @@ public class LordJob_ArtExhibit : LordJob_Ritual
             }
 
         totalPresenceTmp.RemoveAll(tp => tp.Value < 2500);
-        outcome.Apply(ticksPassed / (float)duration, totalPresenceTmp, this);
+        outcome.Apply(ticksPassed / (float)duration, totalPresenceTmp, this, signal == SignalCeremonyFailed);
         outcome.ResetCompDatas();
         lord.ReceiveMemo(MemoCeremonyFinished);
         QuestUtility.SendQuestTargetSignals(lord.questTags, signal, lord.Named("SUBJECT"));
@@ -310,8 +314,8 @@ public class LordJob_ArtExhibit : LordJob_Ritual
             pawn.jobs.CheckForJobOverride();
     }
 
-    //The nobles can be kept waiting a day for the exhibit to start, and it lasts ten hours more, long enough for them to
-    //collapse from exhaustion on the ground before they board. Everyone the quest brings stays awake while at the exhibit
+    //The nobles can be kept waiting a day for the exhibit to start, and it lasts ten hours more, long enough for them, or a
+    //colonist woken to join it, to collapse from exhaustion on the ground. Everyone at the exhibit stays awake while there
     public override void Notify_PawnAdded(Pawn p)
     {
         base.Notify_PawnAdded(p);
@@ -320,12 +324,7 @@ public class LordJob_ArtExhibit : LordJob_Ritual
 
     public override void LordJobTick()
     {
-        //An exhibit loaded from a save made before the court stimulant: its nobles joined without it
-        if (!keptAwake)
-        {
-            foreach (var pawn in lord.ownedPawns.ListFullCopy()) Hediff_CourtStimulant.KeepAwake(pawn);
-            keptAwake = true;
-        }
+        Hediff_CourtStimulant.KeepAwake(lord, ref keptAwake);
 
         if (exhibitStarted && !exhibitFinished)
         {
@@ -338,14 +337,15 @@ public class LordJob_ArtExhibit : LordJob_Ritual
                 ticksThisRotation = 0;
             }
         }
+
+        GuestShuttleUtility.TickReleasedLord(lord);
     }
 
     public void SetPresenters()
     {
         foreach (var art in artPieces)
         {
-            var madeBy = GameComponent_Empire.Instance.artCreator.TryGetValue(art as ThingWithComps);
-            if (madeBy != null && presenters.Contains(madeBy))
+            if (art.TryGetComp<CompArt>()?.ArtCreator() is { } madeBy && presenters.Contains(madeBy))
                 cachePresenters.Add(art, madeBy);
             else
                 cachePresenters.Add(art, host);
@@ -386,10 +386,31 @@ public class LordJob_ArtExhibit : LordJob_Ritual
             nobles.Remove(p);
             colonistParticipants.Remove(p);
         }
+
+        //A guest killed at the exhibit fails it. Trigger_PawnLostViolently ends it too, but misses deaths it doesn't count
+        //as violent, such as a roof collapse
+        if (condition == PawnLostCondition.Killed && !p.Faction.IsPlayer && exhibitStarted && !exhibitFinished)
+            StopExhibit(SignalCeremonyFailed);
+        //The host leaving (a mental break, for example) left nobody presenting until the next piece, when another titled
+        //colonist took over or the exhibit failed. Do that now, so it goes on while someone can still lead it
+        else if (p == host && exhibitStarted && !exhibitFinished && !EnsureHostIsValid())
+            StopExhibit(SignalCeremonyFailed);
+        if (!p.Faction.IsPlayer) GuestShuttleUtility.ForgetGuest(shuttle, p);
         p.jobs?.CheckForJobOverride();
     }
 
-    public override bool ShouldRemovePawn(Pawn p, PawnLostCondition reason) => p.Faction.IsPlayer || reason == PawnLostCondition.ExitedMap;
+    //Downed and mentally broken nobles stay in the lord so they're taken home with the rest. A dead one has to leave
+    //it: kept, the lord never heard of the death, so nothing at the exhibit reacted to it until the quest failed
+    public override bool ShouldRemovePawn(Pawn p, PawnLostCondition reason) =>
+        p.Faction.IsPlayer || reason == PawnLostCondition.ExitedMap || reason == PawnLostCondition.Killed;
+
+    public bool GuestsStillHere => GuestShuttleUtility.GuestsStillHere(lord, exitToil, shuttle);
+
+    public bool ReleasedByQuest
+    {
+        get => releasedByQuest;
+        set => releasedByQuest = value;
+    }
 
     public override string GetReport(Pawn pawn) => "LordReportAttending".Translate("VFEE.ArtExhibit.Label".Translate());
 

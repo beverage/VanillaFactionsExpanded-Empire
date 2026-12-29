@@ -16,18 +16,35 @@ namespace VFEEmpire
 
 			if(parade.AtDestination && parade.allAtStart)
             {
-				if(pawn.GetRoom() != parade.CurrentRoom)
+				//The whole outdoors is one room, so at a stop outdoors a follower whom a halt left on the way still has to walk up to it
+				var stop = parade.Destination;
+				if(!GatheringsUtility.InGatheringArea(pawn.Position, stop, pawn.Map))
                 {
-					if(CellFinder.TryFindRandomCellNear(parade.Destination, pawn.Map, 10, (IntVec3 c) => c.GetRoom(pawn.Map) == parade.CurrentRoom 
+					if(CellFinder.TryFindRandomCellNear(stop, pawn.Map, 10, (IntVec3 c) => GatheringsUtility.InGatheringArea(c, stop, pawn.Map)
 					&& pawn.CanReserveAndReach(c,PathEndMode.OnCell,Danger.Deadly),
 						out var roomSpot))
                     {
-						return JobMaker.MakeJob(JobDefOf.Goto, roomSpot);
+						return JobMaker.MakeJob(LordJob_Parade.WalkFor(pawn), roomSpot);
 					}
 					return null;
                 }
 				return null;
             }
+			//Until the stellarch reaches the shuttle the nobles gather at the parade's spot beside it, so a noble who joined from
+			//elsewhere in the colony walks there instead of waiting where they were for the stellarch to arrive
+			if (!parade.stellAtStart)
+			{
+				var spot = parade.Spot;
+				if (GatheringsUtility.InGatheringArea(pawn.Position, spot, pawn.Map)
+					|| !CellFinder.TryFindRandomCellNear(spot, pawn.Map, 5, (IntVec3 c) => GatheringsUtility.InGatheringArea(c, spot, pawn.Map)
+						&& pawn.CanReserveAndReach(c, PathEndMode.OnCell, Danger.Deadly), out var gatherCell))
+				{
+					return null;
+				}
+				var gather = JobMaker.MakeJob(LordJob_Parade.WalkFor(pawn), gatherCell);
+				gather.locomotionUrgency = LocomotionUrgency.Jog;
+				return gather;
+			}
 			if(!Orderspot(out var destination))
             {
                 if (!parade.allAtStart) //inelegant solution for weird bug at start sometimes
@@ -40,14 +57,7 @@ namespace VFEEmpire
             {
 				return null;
             }
-			if (!parade.allAtStart)
-			{
-                if (!parade.stellAtStart) //This is so everyone doesn't chase after the stellarch while moving towards shuttle at start
-                {
-					return null;
-                }
-			}
-			var job = JobMaker.MakeJob(JobDefOf.Goto, destination);
+			var job = JobMaker.MakeJob(LordJob_Parade.WalkFor(pawn), destination);
 			job.ritualTag = parade.allAtStart ? "" : "Arrived";
 			job.locomotionUrgency = pawn.Position.DistanceTo(destination) > 5f ? LocomotionUrgency.Jog : LocomotionUrgency.Walk;
 			return job;
@@ -56,7 +66,13 @@ namespace VFEEmpire
 			//rotated by which way the stellarch is heading
 			bool Orderspot(out IntVec3 cell)
             {
-				var index = parade.nobles.FindIndex(x => x == pawn);
+				//The stellarch is in nobles too but leads, so they don't take up a slot in the formation
+				var index = 0;
+				foreach (var noble in parade.nobles)
+				{
+					if (noble == pawn) break;
+					if (noble != parade.stellarch) index++;
+				}
 				var stellarchPos = parade.stellarch.Position;	
 				var zOffset = index / 3 + 1;
 				var xOffset = index % 3 - 1;

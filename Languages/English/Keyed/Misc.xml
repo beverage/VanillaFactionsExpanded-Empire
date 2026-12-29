@@ -46,6 +46,7 @@
 	<VFEE.Parade.InvalidGuard>The stellarch does not trust {0} enough.</VFEE.Parade.InvalidGuard>
 	<VFEE.Parade.ChooseParticipants>Participants</VFEE.Parade.ChooseParticipants>
 	<VFEE.Parade.LandingAreaUnmet>a landing pad for the guests' shuttle, marked out by four powered ship landing beacons</VFEE.Parade.LandingAreaUnmet>
+	<VFEE.Parade.NobleUnmet>a colonist other than the stellarch who holds an Empire title, to join the parade as a noble</VFEE.Parade.NobleUnmet>
 	<VFEE.Parade.Reward.Label>Stellarch Ascension</VFEE.Parade.Reward.Label>
 	<VFEE.Parade.Reward.Description>Your stellarch will achieve ascension with passage off-world to progress further in the grand hierarchy, serving directly with the Emperor</VFEE.Parade.Reward.Description>
 	<VFEE.Parade.EndGame.Intro>{STELLARCH_nameDef} has ascended!</VFEE.Parade.EndGame.Intro>
@@ -70,6 +71,11 @@
 	<VFEE.Parade.PadUnusable>it cannot be used</VFEE.Parade.PadUnusable>
 	<VFEE.Parade.CalledOffIn>Called off in {0}</VFEE.Parade.CalledOffIn>
 	<VFEE.Parade.CalledOffOn>Unless the nobles can land first, the parade is called off on {0}.</VFEE.Parade.CalledOffOn>
+	<VFEE.Parade.DraftTimeLeft>can be drafted for {0} more</VFEE.Parade.DraftTimeLeft>
+	<VFEE.Parade.Drafted>The parade has stopped for {PAWN_nameDef}, who is drafted. If it waits {TIME} more in all, it fails.</VFEE.Parade.Drafted>
+	<VFEE.Parade.StellarchAway>The parade has stopped while {PAWN_nameDef} is away from it. If it waits {TIME} more in all, it fails.</VFEE.Parade.StellarchAway>
+	<VFEE.Parade.DraftTimeRunningOut>If the parade waits {TIME} more, it fails.</VFEE.Parade.DraftTimeRunningOut>
+	<VFEE.Parade.DraftedTooLong>The parade waited too long, and has failed.</VFEE.Parade.DraftedTooLong>
 	<VFEE.DefuseBomb>Defuse bomb</VFEE.DefuseBomb>
 	<VFEE.AssassinationSuccess>Deserters are leaving as they have eliminated their target.</VFEE.AssassinationSuccess>
 	<VFEE.Discard>Discard</VFEE.Discard>
@@ -77,4 +83,10 @@
 	<VFEE.GotDrug>{0} has sent you a celebration package of aperitif!</VFEE.GotDrug>
 	<VFEE.TitheArrived>The tithe of {0} has arrived from {1}.</VFEE.TitheArrived>
 	<VFEE.HonorGainedTitle>1 Honor gained by {0} due to {1}</VFEE.HonorGainedTitle>
+	<VFEE.HonorLost>{0} has lost the honor "{1}" because {2}.</VFEE.HonorLost>
+	<VFEE.HonorReturned>{0} has lost the honor "{1}" because {2}. The honor has been returned to the pool of available honors.</VFEE.HonorReturned>
+	<VFEE.HonorLostReason.SettlementDestroyed>the settlement was destroyed</VFEE.HonorLostReason.SettlementDestroyed>
+	<VFEE.HonorLostReason.FactionDestroyed>the faction was destroyed</VFEE.HonorLostReason.FactionDestroyed>
+	<VFEE.HonorLostReason.WeaponDestroyed>the weapon was destroyed</VFEE.HonorLostReason.WeaponDestroyed>
+	<VFEE.HonorLostReason.NoParent>their parent is no longer present</VFEE.HonorLostReason.NoParent>
 </LanguageData>

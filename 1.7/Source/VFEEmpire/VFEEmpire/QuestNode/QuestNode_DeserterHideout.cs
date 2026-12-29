@@ -56,7 +56,8 @@ public class QuestNode_Root_DeserterHideout : QuestNode
     {
         var quest = QuestGen.quest;
         var slate = QuestGen.slate;
-        var map = QuestGen_Get.GetMap();
+        // The quest is acceptable in space (the Empire picks the soldiers up by shuttle), so orbit maps are valid too
+        var map = QuestGen_Get.GetMap(canBeSpace: true);
         var asker = EmpireUtility.GenerateNoble(DefDatabase<RoyalTitleDef>.AllDefs.Where(x => x.seniority > 400).RandomElement());
         slate.Set("asker", asker);
         slate.Set("map", map);
@@ -89,7 +90,12 @@ public class QuestNode_Root_DeserterHideout : QuestNode
                 mustBeWorldPawn = true,
                 canGeneratePawn = true
             });
-            if (cataphract != null) cataphracts.Add(cataphract);
+            if (cataphract != null)
+            {
+                cataphracts.Add(cataphract);
+                // Same as vanilla quest helpers. Quest lodgers can't drop biocoded weapons, and the weapons are useless to the player if they die
+                BiocodeEquipment(cataphract);
+            }
         }
 
         slate.Set("alliesCount", alliesCount);
@@ -159,6 +165,14 @@ public class QuestNode_Root_DeserterHideout : QuestNode
             mapParent = site
         };
         quest.AddPart(joinPlayer);
+        // Make the cataphracts temporary quest helpers with the Empire as their home faction, like vanilla's Util_GenerateHelpers.
+        // This prevents them from affecting the colony's ideoligion, stops the player from taking their inventory
+        // and biocoded weapons, and makes harmful operations on them count as violations against the Empire.
+        quest.ExtraFaction(Faction.OfEmpire, cataphracts, ExtraFactionType.HomeFaction, true,
+        [
+            QuestGenUtility.HardcodedSignalWithQuestID("cataphracts.RanWild"),
+            QuestGenUtility.HardcodedSignalWithQuestID("cataphracts.BecameMutant")
+        ]);
         quest.SetAllApparelLocked(cataphracts);
         quest.AddShipJob(transportShip, ShipJobDefOf.Unload);
         quest.AddShipJob_FlyAway(transportShip, -1, null, TransportShipDropMode.None);
@@ -198,6 +212,14 @@ public class QuestNode_Root_DeserterHideout : QuestNode
         QuestGen.AddQuestDescriptionRules(rules);
     }
 
+    private static void BiocodeEquipment(Pawn pawn)
+    {
+        if (pawn.equipment == null) return;
+        foreach (var equipment in pawn.equipment.AllEquipmentListForReading)
+            if (equipment.TryGetComp<CompBiocodable>() is { Biocodable: true, Biocoded: false } comp)
+                comp.CodeFor(pawn);
+    }
+
     //Based on the Mission_BanditCamp as base
     //Will need to adjust based on testing to account for cataphracts
     //todo just get rid of this and make your own evaluation. This doesnt make sense for this.
@@ -223,7 +245,7 @@ public class QuestNode_Root_DeserterHideout : QuestNode
         var points = slate.Get<float>("points");
         points = pointAdjust.Evaluate(points);
         var deserter = GameComponent_Empire.Instance.Deserter;
-        var map = QuestGen_Get.GetMap();
+        var map = QuestGen_Get.GetMap(canBeSpace: true);
         if (map == null) return false;
         var pawnCount = GetRequiredPawnCount(map.mapPawns.FreeColonists.Count, points);
         return pawnCount != -1 && TileFinder.TryFindNewSiteTile(out var tile) && deserter != null && deserter.HostileTo(Faction.OfPlayer);
