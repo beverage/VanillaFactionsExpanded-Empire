@@ -171,7 +171,8 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
             //A save without the guards' list loads it as null, and the parade reads it unchecked every tick
             guards ??= new();
             assignedGuards ??= guards.ToList();
-            draftedLastTick.UnionWith(guards.Prepend(stellarch).Where(pawn => pawn.Drafted));
+            //The nobles take a while to leave after the stellarch's death, and a save made then loads the stellarch as null
+            draftedLastTick.UnionWith(guards.Prepend(stellarch).Where(pawn => pawn is { Drafted: true }));
             halted = draftedLastTick.Count > 0;
             //A parade saved with its titled guards among the nobles: a guard never takes "Arrived", and the procession would
             //wait on them to the end
@@ -368,7 +369,7 @@ public class LordJob_Parade : LordJob_Ritual, ILordJobGuestsLeaveOnShuttle
     public override void PostCleanup()
     {
         base.PostCleanup();
-        stellarch.Ideo.RemovePrecept(ritual); //clean up the added precept
+        ritual.ideo.RemovePrecept(ritual); //clean up the added precept
     }
 
     //The nobles can be kept waiting a day for the parade to start, and it lasts half a day more, long enough for them, or a
